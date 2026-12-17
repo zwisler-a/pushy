@@ -81,6 +81,8 @@ export function createApp({store, send, publicDir = join(import.meta.dirname, "p
             ...f,
             title: renderTemplate(f.titleTemplate ?? f.title ?? "Notification", f),
             body: renderTemplate(f.bodyTemplate ?? f.body ?? "", f),
+            // Rendered before validation, so the result must still start with https://
+            url: f.urlTemplate != null ? renderTemplate(f.urlTemplate, f) : f.url,
         });
         res.send(await sendNotification(store, send, n));
     });

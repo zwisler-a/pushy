@@ -90,6 +90,32 @@ test("notify-template substitutes values and never evaluates code", async () => 
     t.close();
 });
 
+test("notify-template: templates in the query, webhook payload as JSON body (Forgejo)", async () => {
+    const t = await setup();
+    await t.call("POST", "/api/register", {token: "tok-a", name: "A"});
+    const q = new URLSearchParams({
+        titleTemplate: "${repository.full_name}",
+        bodyTemplate: "${sender.login} ${action}: ${pull_request.title}${issue.title}",
+        urlTemplate: "${pull_request.html_url}${issue.html_url}",
+    });
+    const r = await t.call("POST", `/api/admin/notify-template?${q}`, {
+        action: "opened",
+        sender: {login: "Hermes-bot"},
+        repository: {full_name: "zwisler/homelab-nas"},
+        pull_request: {title: "Add Vikunja", html_url: "https://git.example.com/zwisler/homelab-nas/pulls/40"},
+    });
+    assert.equal(r.status, 200);
+    const n = t.sent[0].webpush.notification;
+    assert.equal(n.title, "zwisler/homelab-nas");
+    assert.equal(n.body, "Hermes-bot opened: Add Vikunja");
+    assert.equal(n.data.url, "https://git.example.com/zwisler/homelab-nas/pulls/40");
+    assert.equal(t.sent[0].webpush.fcmOptions.link, "https://git.example.com/zwisler/homelab-nas/pulls/40");
+    // The rendered url is validated like a plain one
+    const bad = await t.call("POST", "/api/admin/notify-template", {urlTemplate: "${u}", u: "javascript:alert(1)"});
+    assert.equal(bad.status, 400);
+    t.close();
+});
+
 test("receipts record latency per message and device", async () => {
     const t = await setup();
     const d = await t.call("POST", "/api/register", {token: "tok-a", name: "A"});
