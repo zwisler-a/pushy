@@ -63,15 +63,19 @@ curl -H "Content-Type: application/json" \
 
 Query string and JSON body are merged, so a fixed webhook payload (Forgejo, Gitea, GitHub, ...) can be
 turned into a notification by putting the templates into the webhook URL. Missing paths render as empty
-text, so one template can cover several event types. A rendered `urlTemplate` must still start with
-`https://`. Example for a Forgejo webhook (issues, issue comments, pull requests, reviews), URL-encoded:
+text, and `${a|b|c}` takes the first alternative that is not empty, so one template covers several event
+types. A rendered `urlTemplate` must still start with `https://`. Example for a Forgejo webhook (issues,
+issue comments, pull requests, reviews), URL-encoded:
 
 ```
-https://<host>/api/admin/notify-template?topic=forgejo
+https://<host>/api/admin/notify-template?topic=/forgejo&symbol=build&color=%23ff6600
+  &iconUrl=https://<forgejo>/assets/img/apple-touch-icon.png
   &titleTemplate=${repository.full_name}
-  &bodyTemplate=${sender.login} ${action}: ${pull_request.title}${issue.title}
-  &urlTemplate=${pull_request.html_url}${issue.html_url}
+  &bodyTemplate=${sender.login} ${action} #${number|issue.number}: ${pull_request.title|issue.title}
+  &urlTemplate=${comment.html_url|pull_request.html_url|issue.html_url}
 ```
+
+A comment on a pull request carries both `issue` and `pull_request`; the fallbacks keep title and link single.
 
 ## Android app
 
