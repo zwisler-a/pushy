@@ -24,7 +24,7 @@ The app has no login of its own; run it behind an authenticating proxy (Authelia
 | Endpoint | |
 |---|---|
 | `POST /api/admin/notify` | Send. Fields as JSON, form or query string; a `text/plain` body is the message. |
-| `POST /api/admin/notify-template` | Send with `titleTemplate` / `bodyTemplate`, `${path.to.value}` filled from the request body. |
+| `POST /api/admin/notify-template` | Send with `titleTemplate` / `bodyTemplate` / `urlTemplate`, `${path.to.value}` filled from the request fields (query string + body). |
 | `GET /api/admin/messages` | Recent notifications with delivered count and latency. |
 | `GET /api/admin/devices`, `DELETE /api/admin/device/:id` | Devices and their topics. |
 | `GET /api/admin/topics` | Topics in use. |
@@ -53,6 +53,20 @@ curl -H "Content-Type: application/json" \
 curl -H "Content-Type: application/json" \
   -d '{"titleTemplate":"${sensor.name} is ${state}","sensor":{"name":"Door"},"state":"open"}' \
   https://<host>/api/admin/notify-template
+```
+
+### Webhooks from other apps
+
+Query string and JSON body are merged, so a fixed webhook payload (Forgejo, Gitea, GitHub, ...) can be
+turned into a notification by putting the templates into the webhook URL. Missing paths render as empty
+text, so one template can cover several event types. A rendered `urlTemplate` must still start with
+`https://`. Example for a Forgejo webhook (issues, issue comments, pull requests, reviews), URL-encoded:
+
+```
+https://<host>/api/admin/notify-template?topic=forgejo
+  &titleTemplate=${repository.full_name}
+  &bodyTemplate=${sender.login} ${action}: ${pull_request.title}${issue.title}
+  &urlTemplate=${pull_request.html_url}${issue.html_url}
 ```
 
 ## Delivery delays
