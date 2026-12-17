@@ -3,6 +3,7 @@
 export interface Device {
     id: number;
     name: string;
+    type: "web" | "android";
     created_at: number | null;
     last_delivery_at: number | null;
     last_latency_ms: number | null;
@@ -30,8 +31,24 @@ export interface Notification {
     url?: string;
     imageUrl?: string;
     iconUrl?: string;
+    priority?: Priority;
+    symbol?: string;
+    color?: string;
     device?: number;
 }
+
+export const PRIORITIES = ["min", "low", "default", "high", "urgent"] as const;
+export type Priority = typeof PRIORITIES[number];
+
+// Small icons the Android app knows (android/app/src/main/java/de/zwisler/pushy/Symbols.kt).
+export const SYMBOLS = [
+    "bell", "check", "warning", "error", "question", "info", "alarm", "calendar", "chart", "robot", "server",
+    "backup", "cloud", "sync", "download", "rocket", "build", "bolt", "shield", "lock", "home", "door",
+    "thermostat", "water", "mail", "person", "heart", "fitness", "package", "cart", "car", "cake",
+];
+
+// Signed release APK, published by the build workflow.
+export const ANDROID_APK_URL = "https://github.com/zwisler-a/pushy/releases/download/android/pushy.apk";
 
 export interface SendResult {
     id: string;
@@ -64,4 +81,5 @@ export const api = {
     removeDevice: (id: number) => request("DELETE", `/api/admin/device/${id}`),
     topics: () => request<string[]>("GET", "/api/admin/topics"),
     messages: () => request<Message[]>("GET", "/api/admin/messages"),
+    pairing: () => request<{ code: string; expiresAt: number }>("POST", "/api/admin/pairing"),
 };

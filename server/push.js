@@ -31,6 +31,10 @@ export function renderTemplate(template, context) {
 
 const str = v => (v == null || v === "" ? undefined : String(v));
 
+// Priority levels, like Android notification importance. Native apps create one notification channel
+// per topic with the importance of the first message; min/low are delivered without waking the phone.
+export const PRIORITIES = ["min", "low", "default", "high", "urgent"];
+
 // Accepts the fields of a request (JSON body, form body, query string) and returns a clean notification.
 export function parseNotification(input, text) {
     const n = {
@@ -42,9 +46,18 @@ export function parseNotification(input, text) {
         iconUrl: str(input.iconUrl) ?? str(input.icon),
         tag: str(input.tag),
         ttl: input.ttl != null && input.ttl !== "" ? Number(input.ttl) : DEFAULT_TTL,
-        urgency: ["very-low", "low", "normal", "high"].includes(input.urgency) ? input.urgency : "high",
+        priority: str(input.priority) ?? "default",
+        // Small icon in the Android app (status bar), e.g. "check", "warning"; unknown names show the bell.
+        symbol: str(input.symbol),
+        // Accent colour in the Android app, "#rrggbb".
+        color: str(input.color),
         device: input.device != null && input.device !== "" ? Number(input.device) : undefined,
     };
+    if (!PRIORITIES.includes(n.priority)) throw httpError(400, `priority must be one of ${PRIORITIES.join(", ")}`);
+    const quiet = n.priority === "min" || n.priority === "low";
+    n.urgency = ["very-low", "low", "normal", "high"].includes(input.urgency) ? input.urgency : quiet ? "normal" : "high";
+    if (n.symbol && !/^[a-z0-9_]{1,32}$/.test(n.symbol)) throw httpError(400, "symbol must be a lowercase icon name");
+    if (n.color && !/^#[0-9a-fA-F]{6}$/.test(n.color)) throw httpError(400, "color must look like #rrggbb");
     if (!Number.isFinite(n.ttl) || n.ttl < 0) throw httpError(400, "ttl must be a number of seconds");
     if (n.url && !/^https:\/\//.test(n.url)) throw httpError(400, "url must start with https://");
     return n;
@@ -54,8 +67,34 @@ export function httpError(status, message) {
     return Object.assign(new Error(message), {status, expose: true});
 }
 
-// One FCM message per device, so each service worker can report its own delivery receipt.
+// One FCM message per device, so each device can report its own delivery receipt.
 export function buildMessage(n, device, id, sentAt) {
+    return device.type === "android" ? buildAndroidMessage(n, device, id, sentAt) : buildWebMessage(n, device, id, sentAt);
+}
+
+// Native app: addressed by its Firebase Installation ID (FCM's replacement for registration tokens,
+// kept in the device's token column). A data-only message, so the app always builds the notification itself (icon, colour,
+// channel per topic) and can send the receipt. Priority "high" is delivered at once even in Doze;
+// Android keeps that up only as long as every such message ends in a visible notification, which the app does.
+export function buildAndroidMessage(n, device, id, sentAt) {
+    const quiet = n.priority === "min" || n.priority === "low";
+    const data = {
+        id, topic: n.topic, title: n.title, body: n.body, sentAt: String(sentAt), priority: n.priority,
+        url: n.url, imageUrl: n.imageUrl, iconUrl: n.iconUrl, tag: n.tag, symbol: n.symbol, color: n.color,
+    };
+    for (const key of Object.keys(data)) if (data[key] === undefined) delete data[key];
+    return {
+        fid: device.token,
+        data,
+        android: {
+            priority: quiet ? "normal" : "high",
+            ttl: Math.round(n.ttl * 1000),
+            ...(n.tag ? {collapseKey: n.tag.slice(0, 64)} : {}),
+        },
+    };
+}
+
+export function buildWebMessage(n, device, id, sentAt) {
     const notification = {
         title: n.title,
         body: n.body,

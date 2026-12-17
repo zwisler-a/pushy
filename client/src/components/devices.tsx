@@ -26,7 +26,11 @@ export function Devices({devices, me, run, onChange}: Props) {
                 {devices.map(d => (
                     <li key={d.id}>
                         <div className="grow">
-                            <div><b>{d.name}</b>{me?.id === d.id && <span className="pill">this device</span>}</div>
+                            <div>
+                                <b>{d.name}</b>
+                                <span className="pill">{d.type === "android" ? "app" : "browser"}</span>
+                                {me?.id === d.id && <span className="pill">this device</span>}
+                            </div>
                             <div className="muted small">{d.topics.join(", ") || "no topics"}</div>
                         </div>
                         <div className="right small">

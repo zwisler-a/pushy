@@ -1,5 +1,5 @@
 import {useState, type FormEvent} from "react";
-import {api} from "../service/api.ts";
+import {api, PRIORITIES, type Priority, SYMBOLS} from "../service/api.ts";
 import type {Me} from "../App.tsx";
 
 interface Props {
@@ -25,6 +25,8 @@ export function SendForm({topics, run, onSent}: Props) {
                 url: f.url || undefined,
                 imageUrl: f.imageUrl || undefined,
                 iconUrl: f.iconUrl || undefined,
+                priority: (f.priority || undefined) as Priority | undefined,
+                symbol: f.symbol || undefined,
             });
             setResult(r.sent === 0 && r.failed === 0
                 ? "Nobody is subscribed to this topic."
@@ -55,6 +57,19 @@ export function SendForm({topics, run, onSent}: Props) {
                         <label>Link (opened on tap)
                             <input name="url" type="url" placeholder="https://…" pattern="https://.*"/>
                         </label>
+                        <div className="grid2">
+                            <label>Priority
+                                <select name="priority" defaultValue="default">
+                                    {PRIORITIES.map(p => <option key={p} value={p}>{p}</option>)}
+                                </select>
+                            </label>
+                            <label>Icon (Android app)
+                                <select name="symbol" defaultValue="">
+                                    <option value="">bell</option>
+                                    {SYMBOLS.filter(s => s !== "bell").map(s => <option key={s} value={s}>{s}</option>)}
+                                </select>
+                            </label>
+                        </div>
                         <div className="grid2">
                             <label>Image URL<input name="imageUrl" type="url"/></label>
                             <label>Icon URL<input name="iconUrl" type="url"/></label>
