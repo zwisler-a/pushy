@@ -1,4 +1,4 @@
-package dev.zwisler.pushy
+package de.zwisler.pushy
 
 import android.content.Intent
 import android.os.Bundle
@@ -6,7 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.mutableStateOf
-import dev.zwisler.pushy.ui.PushyRoot
+import de.zwisler.pushy.ui.PushyRoot
 
 class MainActivity : ComponentActivity() {
     /** Pairing link the activity was opened with (QR code / link from the web app), consumed by the UI. */

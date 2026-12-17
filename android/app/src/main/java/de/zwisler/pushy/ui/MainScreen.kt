@@ -1,4 +1,4 @@
-package dev.zwisler.pushy.ui
+package de.zwisler.pushy.ui
 
 import android.Manifest
 import android.content.Intent
@@ -40,12 +40,12 @@ import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
-import dev.zwisler.pushy.Device
-import dev.zwisler.pushy.DeviceInfo
-import dev.zwisler.pushy.InboxEntry
-import dev.zwisler.pushy.Notifier
-import dev.zwisler.pushy.Prefs
-import dev.zwisler.pushy.R
+import de.zwisler.pushy.Device
+import de.zwisler.pushy.DeviceInfo
+import de.zwisler.pushy.InboxEntry
+import de.zwisler.pushy.Notifier
+import de.zwisler.pushy.Prefs
+import de.zwisler.pushy.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -78,7 +78,7 @@ fun MainScreen(actions: Actions, onUnpaired: () -> Unit) {
                 knownTopics = api.topics()
             }
         }.onFailure { e ->
-            if ((e as? dev.zwisler.pushy.ApiException)?.status == 401) {
+            if ((e as? de.zwisler.pushy.ApiException)?.status == 401) {
                 prefs.clear()
                 onUnpaired()
             }

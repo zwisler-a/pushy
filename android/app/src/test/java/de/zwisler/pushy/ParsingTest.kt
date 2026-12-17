@@ -1,4 +1,4 @@
-package dev.zwisler.pushy
+package de.zwisler.pushy
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull

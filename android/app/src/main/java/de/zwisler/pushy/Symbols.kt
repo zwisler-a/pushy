@@ -1,4 +1,4 @@
-package dev.zwisler.pushy
+package de.zwisler.pushy
 
 /** Small icons a sender can pick with the `symbol` field; unknown names fall back to the bell. */
 object Symbols {

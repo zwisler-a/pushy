@@ -1,4 +1,4 @@
-package dev.zwisler.pushy
+package de.zwisler.pushy
 
 import android.util.Log
 import com.google.firebase.messaging.FirebaseMessagingService

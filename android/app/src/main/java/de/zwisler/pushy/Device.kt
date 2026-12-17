@@ -1,4 +1,4 @@
-package dev.zwisler.pushy
+package de.zwisler.pushy
 
 import android.content.Context
 import android.os.Build

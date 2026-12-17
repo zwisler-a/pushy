@@ -96,7 +96,7 @@ How it works:
   the deprecated registration tokens); messages are data-only with Android priority `high`, so the app always
   builds the notification itself and reports a delivery receipt.
 - Firebase is configured at runtime from the server (`FCM_ANDROID_APP_ID`, `FCM_ANDROID_API_KEY`, the
-  public values of the Android app registered in the Firebase project, package `dev.zwisler.pushy`), so the
+  public values of the Android app registered in the Firebase project, package `de.zwisler.pushy`), so the
   APK contains no project config.
 
 Building: `cd android && ./gradlew assembleDebug` (JDK 21, Android SDK with platform 37.2). Release builds

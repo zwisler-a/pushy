@@ -1,4 +1,4 @@
-package dev.zwisler.pushy.ui
+package de.zwisler.pushy.ui
 
 import java.text.DateFormat
 import java.util.Date

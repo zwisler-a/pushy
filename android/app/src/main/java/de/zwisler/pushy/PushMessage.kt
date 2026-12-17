@@ -1,4 +1,4 @@
-package dev.zwisler.pushy
+package de.zwisler.pushy
 
 /** A notification as sent by the Pushy server in the FCM data payload. */
 data class PushMessage(

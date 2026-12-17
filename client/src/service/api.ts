@@ -40,7 +40,7 @@ export interface Notification {
 export const PRIORITIES = ["min", "low", "default", "high", "urgent"] as const;
 export type Priority = typeof PRIORITIES[number];
 
-// Small icons the Android app knows (android/app/src/main/java/dev/zwisler/pushy/Symbols.kt).
+// Small icons the Android app knows (android/app/src/main/java/de/zwisler/pushy/Symbols.kt).
 export const SYMBOLS = [
     "bell", "check", "warning", "error", "question", "info", "alarm", "calendar", "chart", "robot", "server",
     "backup", "cloud", "sync", "download", "rocket", "build", "bolt", "shield", "lock", "home", "door",

@@ -1,4 +1,4 @@
-package dev.zwisler.pushy
+package de.zwisler.pushy
 
 import java.net.URI
 import java.net.URLDecoder

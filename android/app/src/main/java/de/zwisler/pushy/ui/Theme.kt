@@ -1,4 +1,4 @@
-package dev.zwisler.pushy.ui
+package de.zwisler.pushy.ui
 
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme

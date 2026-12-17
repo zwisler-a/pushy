@@ -8,13 +8,13 @@ val buildNumber = (System.getenv("BUILD_NUMBER") ?: "1").toInt()
 val keystoreFile = System.getenv("ANDROID_KEYSTORE_FILE")?.let { file(it) }
 
 android {
-    namespace = "dev.zwisler.pushy"
+    namespace = "de.zwisler.pushy"
     compileSdk {
         version = release(37) { minorApiLevel = 2 }
     }
 
     defaultConfig {
-        applicationId = "dev.zwisler.pushy"
+        applicationId = "de.zwisler.pushy"
         minSdk = 26
         targetSdk = 36
         versionCode = buildNumber

@@ -1,4 +1,4 @@
-package dev.zwisler.pushy
+package de.zwisler.pushy
 
 import org.json.JSONArray
 import org.json.JSONObject

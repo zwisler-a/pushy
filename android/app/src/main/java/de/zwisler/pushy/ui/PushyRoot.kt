@@ -1,4 +1,4 @@
-package dev.zwisler.pushy.ui
+package de.zwisler.pushy.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -24,10 +24,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import dev.zwisler.pushy.Device
-import dev.zwisler.pushy.PairingLink
-import dev.zwisler.pushy.Prefs
-import dev.zwisler.pushy.R
+import de.zwisler.pushy.Device
+import de.zwisler.pushy.PairingLink
+import de.zwisler.pushy.Prefs
+import de.zwisler.pushy.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
