@@ -20,7 +20,10 @@ export function ApiHelp() {
                 Fields: <code>topic</code> (default <code>/</code>), <code>title</code>, <code>body</code>,
                 {" "}<code>url</code>, <code>imageUrl</code>, <code>iconUrl</code>, <code>tag</code> (replaces an older
                 notification with the same tag), <code>ttl</code> (seconds; undelivered pushes are dropped after it,
-                default one day), <code>urgency</code> (<code>high</code> by default). Subscriptions may use <code>*</code>
+                default one day), <code>priority</code> (<code>min</code>, <code>low</code>, <code>default</code>,
+                {" "}<code>high</code>, <code>urgent</code>; <code>min</code>/<code>low</code> may wait until the phone
+                wakes up), <code>symbol</code> (status bar icon in the Android app, e.g. <code>check</code>,
+                {" "}<code>warning</code>), <code>color</code> (<code>#rrggbb</code>). Subscriptions may use <code>*</code>
                 {" "}as a wildcard.
             </p>
             {examples.map(([label, cmd], i) => (

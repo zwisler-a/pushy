@@ -113,7 +113,7 @@ details[open].card summary::after {
     content: " ▾";
 }
 
-input, textarea {
+input, textarea, select {
     width: 100%;
     font: inherit;
     color: inherit;
@@ -359,4 +359,43 @@ pre {
 
 code {
     font-size: 0.85em;
+}
+
+.pairing {
+    display: flex;
+    gap: 20px;
+    align-items: center;
+    flex-wrap: wrap;
+}
+
+.pairing img {
+    border-radius: 10px;
+    background: #fff;
+}
+
+.pairing .stack {
+    flex: 1;
+    min-width: 200px;
+}
+
+.pairing p {
+    margin: 0;
+}
+
+a.button {
+    display: inline-block;
+    text-align: center;
+    text-decoration: none;
+    border-radius: 10px;
+    padding: 0.5em 1em;
+    font-weight: 500;
+}
+
+a.button.primary {
+    background: var(--accent);
+    color: var(--accent-text);
+}
+
+a {
+    color: var(--accent);
 }

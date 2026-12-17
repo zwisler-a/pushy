@@ -44,7 +44,9 @@ export function openDb(file = process.env.DB_FILE ?? "./data/db.sql") {
         );
     `);
     const columns = db.prepare("PRAGMA table_info(device)").all().map(c => c.name);
-    for (const [name, type] of [["created_at", "INTEGER"], ["last_delivery_at", "INTEGER"], ["last_latency_ms", "INTEGER"]]) {
+    // type: "web" (browser, token from the web app) or "android" (native app, authenticates with a secret)
+    for (const [name, type] of [["created_at", "INTEGER"], ["last_delivery_at", "INTEGER"], ["last_latency_ms", "INTEGER"],
+        ["type", "TEXT NOT NULL DEFAULT 'web'"], ["secret_hash", "TEXT"]]) {
         if (!columns.includes(name)) db.exec(`ALTER TABLE device ADD COLUMN ${name} ${type}`);
     }
     return new Store(db);
@@ -71,6 +73,29 @@ class Store {
 
     deviceById(id) {
         return this.db.prepare("SELECT * FROM device WHERE id = ?").get(id);
+    }
+
+    deviceBySecretHash(hash) {
+        return this.db.prepare("SELECT * FROM device WHERE secret_hash = ?").get(hash);
+    }
+
+    // Native app device: no FCM token yet (the app sends it after pairing), authenticated by its secret.
+    createNativeDevice(type, name, secretHash) {
+        const {lastInsertRowid} = this.db.prepare("INSERT INTO device (name, token, created_at, type, secret_hash) VALUES (?, NULL, ?, ?, ?)")
+            .run(name || "Unnamed device", Date.now(), type, secretHash);
+        this.subscribe(Number(lastInsertRowid), "/");
+        return this.deviceById(Number(lastInsertRowid));
+    }
+
+    setToken(id, token) {
+        // The same phone paired again keeps its FCM token: drop the stale entry that still holds it.
+        const other = this.deviceByToken(token);
+        if (other && other.id !== id) this.removeDevice(other.id);
+        this.db.prepare("UPDATE device SET token = ? WHERE id = ?").run(token, id);
+    }
+
+    renameDevice(id, name) {
+        this.db.prepare("UPDATE device SET name = ? WHERE id = ?").run(name, id);
     }
 
     // Creates the device (subscribed to "/") or renames an existing one. Returns the device.
@@ -101,7 +126,7 @@ class Store {
     }
 
     listDevices() {
-        const devices = this.db.prepare("SELECT id, name, token, created_at, last_delivery_at, last_latency_ms FROM device ORDER BY name").all();
+        const devices = this.db.prepare("SELECT id, name, type, token, created_at, last_delivery_at, last_latency_ms FROM device ORDER BY name").all();
         const subs = this.db.prepare("SELECT device_id, topic FROM subscription ORDER BY topic").all();
         return devices.map(d => ({...d, topics: subs.filter(s => s.device_id === d.id).map(s => s.topic)}));
     }
@@ -128,10 +153,11 @@ class Store {
 
     // Devices with a subscription pattern matching `topic`, each device once.
     devicesForTopic(topic) {
-        const rows = this.db.prepare("SELECT d.id, d.name, d.token, s.topic AS pattern FROM device d JOIN subscription s ON s.device_id = d.id").all();
+        const rows = this.db.prepare(`SELECT d.id, d.name, d.token, d.type, s.topic AS pattern
+            FROM device d JOIN subscription s ON s.device_id = d.id WHERE d.token IS NOT NULL`).all();
         const seen = new Map();
         for (const row of rows) {
-            if (!seen.has(row.id) && topicMatches(row.pattern, topic)) seen.set(row.id, {id: row.id, name: row.name, token: row.token});
+            if (!seen.has(row.id) && topicMatches(row.pattern, topic)) seen.set(row.id, {id: row.id, name: row.name, token: row.token, type: row.type});
         }
         return [...seen.values()];
     }
@@ -142,7 +168,7 @@ class Store {
         this.db.prepare(`DELETE FROM message WHERE id NOT IN (SELECT id FROM message ORDER BY sent_at DESC LIMIT ${MESSAGE_HISTORY})`).run();
     }
 
-    // Stores a delivery receipt sent by the service worker. Returns the latency or undefined if unknown.
+    // Stores a delivery receipt sent by the service worker or the app. Returns the latency or undefined if unknown.
     addReceipt(messageId, deviceId, now = Date.now()) {
         const message = this.db.prepare("SELECT sent_at FROM message WHERE id = ?").get(messageId);
         if (!message || !this.deviceById(deviceId)) return undefined;

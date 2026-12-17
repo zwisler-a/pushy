@@ -1,4 +1,5 @@
 import express from "express";
+import {createHash, randomBytes} from "node:crypto";
 import {join} from "node:path";
 import {httpError, parseNotification, renderTemplate, sendNotification} from "./push.js";
 
@@ -15,7 +16,14 @@ function cleanTopic(topic) {
     return topic;
 }
 
-export function createApp({store, send, publicDir = join(import.meta.dirname, "public")}) {
+const PAIRING_TTL_MS = 10 * 60 * 1000;
+const sha256 = value => createHash("sha256").update(value).digest("hex");
+
+/**
+ * @param androidFirebase Firebase options for the native app ({projectId, appId, apiKey, senderId});
+ *        without them pairing an Android device is refused.
+ */
+export function createApp({store, send, androidFirebase, publicDir = join(import.meta.dirname, "public")}) {
     const app = express();
     app.disable("x-powered-by");
     app.use((req, res, next) => {
@@ -39,6 +47,74 @@ export function createApp({store, send, publicDir = join(import.meta.dirname, "p
     };
 
     const api = express.Router();
+
+    // --- native app endpoints (/api/device/*): reachable without the proxy login, so every call
+    // except /pair authenticates with the device secret that pairing returned ---
+    const pairings = new Map(); // sha256(code) -> expiry; in memory, a restart only invalidates open codes
+    const deviceApi = express.Router();
+    deviceApi.post("/pair", (req, res) => {
+        if (!androidFirebase) throw httpError(503, "Android app is not configured on this server (FCM_ANDROID_APP_ID, FCM_ANDROID_API_KEY)");
+        const key = sha256(String(requireField(req.body?.code, "code")));
+        const expires = pairings.get(key);
+        pairings.delete(key);
+        if (!expires || expires < Date.now()) throw httpError(403, "Pairing code is invalid or expired, create a new one");
+        const secret = randomBytes(32).toString("base64url");
+        const d = store.createNativeDevice("android", String(req.body?.name || "Android").slice(0, 100), sha256(secret));
+        console.log(`paired android device ${d.id} (${d.name})`);
+        res.send({id: d.id, name: d.name, secret, firebase: androidFirebase});
+    });
+    deviceApi.use((req, res, next) => {
+        const auth = req.get("authorization") ?? "";
+        const d = auth.startsWith("Bearer ") ? store.deviceBySecretHash(sha256(auth.slice(7).trim())) : undefined;
+        if (!d) throw httpError(401, "Unknown device, pair it again");
+        req.device = d;
+        next();
+    });
+    const me = req => {
+        const d = store.deviceById(req.device.id);
+        return {
+            id: d.id, name: d.name, type: d.type, last_delivery_at: d.last_delivery_at, last_latency_ms: d.last_latency_ms,
+            topics: store.subscriptions(d.id).map(s => s.topic),
+        };
+    };
+    deviceApi.get("/me", (req, res) => res.send(me(req)));
+    deviceApi.put("/me", (req, res) => {
+        const name = String(requireField(req.body?.name, "name")).trim().slice(0, 100);
+        if (!name) throw httpError(400, "name required");
+        store.renameDevice(req.device.id, name);
+        res.send(me(req));
+    });
+    deviceApi.delete("/me", (req, res) => {
+        store.removeDevice(req.device.id);
+        res.send({success: true});
+    });
+    // The app's Firebase Installation ID (sent again whenever Firebase reports a new one).
+    deviceApi.put("/token", (req, res) => {
+        store.setToken(req.device.id, String(requireField(req.body?.token, "token")));
+        res.send({success: true});
+    });
+    deviceApi.post("/subscribe", (req, res) => {
+        store.subscribe(req.device.id, cleanTopic(req.body?.topic));
+        res.send(me(req));
+    });
+    deviceApi.post("/unsubscribe", (req, res) => {
+        store.unsubscribe(req.device.id, cleanTopic(req.body?.topic));
+        res.send(me(req));
+    });
+    deviceApi.get("/topics", (req, res) => res.send(store.topics()));
+    deviceApi.post("/receipt", (req, res) => {
+        const latency = store.addReceipt(String(req.body?.id ?? ""), req.device.id);
+        if (latency !== undefined) console.log(`receipt ${req.body.id} device=${req.device.id} latency=${latency}ms`);
+        res.send({success: true, latency});
+    });
+    deviceApi.post("/test", async (req, res) => {
+        if (!req.device.token) throw httpError(409, "No push token yet; open the app once more");
+        res.send(await sendNotification(store, send, parseNotification({
+            device: req.device.id, title: "Pushy test", body: `Sent at ${new Date().toLocaleTimeString("de-DE")}`,
+            priority: "high", symbol: "check", topic: "/pushy/test",
+        })));
+    });
+    api.use("/device", deviceApi);
 
     api.get("/health", (req, res) => res.send({ok: true}));
 
@@ -85,6 +161,15 @@ export function createApp({store, send, publicDir = join(import.meta.dirname, "p
             url: f.urlTemplate != null ? renderTemplate(f.urlTemplate, f) : f.url,
         });
         res.send(await sendNotification(store, send, n));
+    });
+    // One-time code for pairing the Android app; the web app turns it into a pushy://pair link / QR code.
+    admin.post("/pairing", (req, res) => {
+        if (!androidFirebase) throw httpError(503, "Android app is not configured on this server (FCM_ANDROID_APP_ID, FCM_ANDROID_API_KEY)");
+        const now = Date.now();
+        for (const [key, expires] of pairings) if (expires < now) pairings.delete(key);
+        const code = randomBytes(16).toString("base64url");
+        pairings.set(sha256(code), now + PAIRING_TTL_MS);
+        res.send({code, expiresAt: now + PAIRING_TTL_MS});
     });
     admin.get("/devices", (req, res) => res.send(store.listDevices()));
     admin.get("/device/:id", (req, res) => {

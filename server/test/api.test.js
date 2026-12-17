@@ -4,25 +4,31 @@ import {createApp} from "../app.js";
 import {openDb} from "../db.js";
 import {buildMessage, renderTemplate} from "../push.js";
 
-async function setup({fail = {}} = {}) {
+const FIREBASE = {projectId: "p", appId: "1:123:android:abc", apiKey: "k", senderId: "123"};
+
+async function setup({fail = {}, androidFirebase = FIREBASE} = {}) {
     const store = openDb(":memory:");
     const sent = [];
     const send = async messages => {
         sent.push(...messages);
-        return {responses: messages.map(m => (fail[m.token] ? {success: false, error: {code: fail[m.token], message: "x"}} : {success: true}))};
+        return {responses: messages.map(m => (fail[m.token ?? m.fid] ? {success: false, error: {code: fail[m.token ?? m.fid], message: "x"}} : {success: true}))};
     };
-    const server = createApp({store, send}).listen(0);
+    const server = createApp({store, send, androidFirebase}).listen(0);
+    server.unref(); // a failing assertion must not keep the test process alive
     await new Promise(r => server.once("listening", r));
     const base = `http://127.0.0.1:${server.address().port}`;
-    const call = async (method, path, body, type = "application/json") => {
+    const call = async (method, path, body, type = "application/json", headers = {}) => {
         const res = await fetch(base + path, {
             method,
-            headers: body === undefined ? {} : {"Content-Type": type},
+            headers: {...(body === undefined ? {} : {"Content-Type": type}), ...headers},
             body: body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body),
         });
         return {status: res.status, body: await res.json()};
     };
-    return {store, sent, call, close: () => server.close()};
+    return {store, sent, call, close: () => {
+        server.close();
+        server.closeAllConnections();
+    }};
 }
 
 test("register subscribes to / and renames on re-register", async () => {
@@ -162,4 +168,97 @@ test("migrates a database created by pushy 1.x", async () => {
     assert.deepEqual(store.devicesForTopic("alerts").map(d => d.token), ["tok-old"]);
     assert.equal(store.listDevices()[0].last_latency_ms, null);
     store.close();
+});
+
+async function pairAndroid(t, name = "Pixel") {
+    const {body: {code}} = await t.call("POST", "/api/admin/pairing");
+    const paired = await t.call("POST", "/api/device/pair", {code, name});
+    assert.equal(paired.status, 200);
+    const auth = {Authorization: `Bearer ${paired.body.secret}`};
+    const dev = (method, path, body) => t.call(method, `/api/device${path}`, body, "application/json", auth);
+    return {...paired.body, dev};
+}
+
+test("android pairing: one-time code, firebase options, secret auth", async () => {
+    const t = await setup();
+    const {body: {code}} = await t.call("POST", "/api/admin/pairing");
+    const p = await t.call("POST", "/api/device/pair", {code, name: "Pixel"});
+    assert.equal(p.status, 200);
+    assert.deepEqual(p.body.firebase, FIREBASE);
+    assert.ok(p.body.secret.length >= 40);
+    assert.equal((await t.call("POST", "/api/device/pair", {code, name: "again"})).status, 403, "code is single use");
+    assert.equal((await t.call("POST", "/api/device/pair", {code: "guess"})).status, 403);
+    assert.equal((await t.call("GET", "/api/device/me")).status, 401);
+    assert.equal((await t.call("GET", "/api/device/me", undefined, "application/json", {Authorization: "Bearer nope"})).status, 401);
+    const auth = {Authorization: `Bearer ${p.body.secret}`};
+    const me = await t.call("GET", "/api/device/me", undefined, "application/json", auth);
+    assert.deepEqual({name: me.body.name, type: me.body.type, topics: me.body.topics}, {name: "Pixel", type: "android", topics: ["/"]});
+    assert.ok(!("secret_hash" in me.body));
+    assert.ok(!JSON.stringify(await t.call("GET", "/api/admin/devices")).includes("secret"), "admin list never shows secrets");
+    t.close();
+});
+
+test("android pairing is refused without firebase options", async () => {
+    const t = await setup({androidFirebase: null});
+    assert.equal((await t.call("POST", "/api/admin/pairing")).status, 503);
+    assert.equal((await t.call("POST", "/api/device/pair", {code: "x"})).status, 503);
+    t.close();
+});
+
+test("android device: token, topics, data-only high priority message, receipt", async () => {
+    const t = await setup();
+    const a = await pairAndroid(t);
+    // no token yet: not a recipient
+    assert.equal((await t.call("POST", "/api/admin/notify", {title: "x"})).body.sent, 0);
+    assert.equal((await a.dev("PUT", "/token", {token: "fcm-a"})).status, 200);
+    assert.deepEqual((await a.dev("POST", "/subscribe", {topic: "/hermes/*"})).body.topics, ["/", "/hermes/*"]);
+    assert.equal((await a.dev("PUT", "/me", {name: "Phone"})).body.name, "Phone");
+
+    const r = await t.call("POST", "/api/admin/notify", {topic: "/hermes/alert", title: "Deploy", body: "failed", priority: "high", symbol: "warning", color: "#d64545", tag: "deploy"});
+    assert.equal(r.body.sent, 1);
+    const m = t.sent.at(-1);
+    assert.equal(m.fid, "fcm-a", "android devices are addressed by their FID");
+    assert.equal(m.token, undefined);
+    assert.equal(m.webpush, undefined);
+    assert.equal(m.notification, undefined, "data-only, so the app always builds the notification");
+    assert.equal(m.android.priority, "high");
+    assert.equal(m.android.ttl, 86400 * 1000);
+    assert.equal(m.android.collapseKey, "deploy");
+    assert.equal(m.data.symbol, "warning");
+    assert.equal(m.data.id, r.body.id);
+    for (const v of Object.values(m.data)) assert.equal(typeof v, "string", "FCM data values must be strings");
+
+    const low = await t.call("POST", "/api/admin/notify", {topic: "/hermes/report", title: "Weekly", priority: "low"});
+    assert.equal(t.sent.at(-1).android.priority, "normal");
+    assert.equal(typeof (await a.dev("POST", "/receipt", {id: low.body.id})).body.latency, "number");
+    assert.equal((await t.call("GET", "/api/admin/messages")).body[0].delivered, 1);
+
+    assert.equal((await a.dev("POST", "/test")).body.sent, 1);
+    assert.equal(t.sent.at(-1).data.title, "Pushy test");
+    assert.equal((await a.dev("DELETE", "/me")).status, 200);
+    assert.equal((await a.dev("GET", "/me")).status, 401);
+    t.close();
+});
+
+test("pairing the same phone again replaces the old device", async () => {
+    const t = await setup();
+    const a = await pairAndroid(t, "old");
+    await a.dev("PUT", "/token", {token: "same-fcm"});
+    const b = await pairAndroid(t, "new");
+    await b.dev("PUT", "/token", {token: "same-fcm"});
+    assert.deepEqual((await t.call("GET", "/api/admin/devices")).body.map(d => d.name), ["new"]);
+    t.close();
+});
+
+test("priority, symbol and color are validated; web urgency follows priority", async () => {
+    const t = await setup();
+    await t.call("POST", "/api/register", {token: "web", name: "Mac"});
+    assert.equal((await t.call("POST", "/api/admin/notify", {priority: "loud"})).status, 400);
+    assert.equal((await t.call("POST", "/api/admin/notify", {symbol: "../x"})).status, 400);
+    assert.equal((await t.call("POST", "/api/admin/notify", {color: "red"})).status, 400);
+    await t.call("POST", "/api/admin/notify", {title: "x", priority: "low"});
+    assert.equal(t.sent.at(-1).webpush.headers.Urgency, "normal");
+    await t.call("POST", "/api/admin/notify", {title: "x"});
+    assert.equal(t.sent.at(-1).webpush.headers.Urgency, "high");
+    t.close();
 });

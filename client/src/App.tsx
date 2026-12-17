@@ -6,6 +6,7 @@ import {SendForm} from "./components/send-form.tsx";
 import {History} from "./components/history.tsx";
 import {Devices} from "./components/devices.tsx";
 import {ApiHelp} from "./components/api-help.tsx";
+import {AndroidPairing} from "./components/android-pairing.tsx";
 
 const TOKEN_KEY = "pushy.token";
 const NAME_KEY = "pushy.name";
@@ -29,6 +30,10 @@ function App() {
         setDevices(d);
         setMessages(m);
     }, []);
+
+    const refreshQuietly = useCallback(() => {
+        refresh().catch(() => undefined);
+    }, [refresh]);
 
     const run = useCallback(async (action: () => Promise<unknown>) => {
         setError(undefined);
@@ -104,6 +109,7 @@ function App() {
             <SendForm topics={topics} me={me} run={run} onSent={refresh}/>
             <History messages={messages} onRefresh={() => run(refresh)}/>
             <Devices devices={devices} me={me} run={run} onChange={refresh}/>
+            <AndroidPairing run={run} devices={devices.length} onPaired={refreshQuietly}/>
             <ApiHelp/>
         </main>
     );
