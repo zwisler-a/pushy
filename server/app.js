@@ -1,49 +1,121 @@
-import createError from "http-errors";
-
 import express from "express";
+import {join} from "node:path";
+import {httpError, parseNotification, renderTemplate, sendNotification} from "./push.js";
 
-import path from "path";
+const MAX_TOPIC = 255;
 
-import cookieParser from "cookie-parser";
+function requireField(value, name) {
+    if (value == null || value === "") throw httpError(400, `${name} required`);
+    return value;
+}
 
-import logger from "morgan";
+function cleanTopic(topic) {
+    topic = String(requireField(topic, "topic")).trim();
+    if (!topic || topic.length > MAX_TOPIC) throw httpError(400, "invalid topic");
+    return topic;
+}
 
-import userRouter from "./routes/user.js";
+export function createApp({store, send, publicDir = join(import.meta.dirname, "public")}) {
+    const app = express();
+    app.disable("x-powered-by");
+    app.use((req, res, next) => {
+        const started = Date.now();
+        res.on("finish", () => {
+            const path = req.originalUrl.split("?")[0];
+            if (path.startsWith("/api/") && path !== "/api/health") console.log(`${req.method} ${path} ${res.statusCode} ${Date.now() - started}ms`);
+        });
+        next();
+    });
+    app.use(express.json({limit: "100kb"}));
+    app.use(express.urlencoded({extended: false}));
+    app.use(express.text({type: "text/*", limit: "100kb"}));
 
-import adminRouter from "./routes/admin.js";
-import cors from "cors";
+    const fields = req => ({...req.query, ...(req.body && typeof req.body === "object" ? req.body : {})});
+    const textBody = req => (typeof req.body === "string" ? req.body.trim() : undefined);
+    const device = token => {
+        const d = store.deviceByToken(String(requireField(token, "token")));
+        if (!d) throw httpError(404, "Unknown device, please register first");
+        return d;
+    };
 
-import swaggerUi from "swagger-ui-express";
-import swaggerJsdoc from "swagger-jsdoc";
+    const api = express.Router();
 
-var app = express();
+    api.get("/health", (req, res) => res.send({ok: true}));
 
-// view engine setup
+    // --- device endpoints, used by the web app ---
+    api.post("/register", (req, res) => {
+        const {token, name, replaces} = req.body ?? {};
+        const d = store.registerDevice(String(requireField(token, "token")), name ? String(name).slice(0, 100) : undefined, replaces);
+        res.send({success: true, id: d.id, name: d.name});
+    });
+    api.post("/unregister", (req, res) => {
+        store.removeDevice(device(req.body?.token).id);
+        res.send({success: true});
+    });
+    api.get("/subscriptions", (req, res) => res.send(store.subscriptions(device(req.query.token).id)));
+    api.post("/subscribe", (req, res) => {
+        store.subscribe(device(req.body?.token).id, cleanTopic(req.body?.topic));
+        res.send({success: true});
+    });
+    api.post("/unsubscribe", (req, res) => {
+        store.unsubscribe(device(req.body?.token).id, cleanTopic(req.body?.topic));
+        res.send({success: true});
+    });
+    // Delivery receipt from the service worker: time from sending to the notification being shown.
+    api.post("/receipt", (req, res) => {
+        const latency = store.addReceipt(String(req.body?.id ?? ""), Number(req.body?.deviceId));
+        if (latency !== undefined) console.log(`receipt ${req.body.id} device=${req.body.deviceId} latency=${latency}ms`);
+        res.send({success: true, latency});
+    });
 
-app.use(logger('dev'));
-app.use(cors())
-app.use(express.json());
-app.use(express.urlencoded({extended: false}));
-app.use(cookieParser());
-app.use(express.static(path.join('public')));
+    // --- admin endpoints: sending and overview ---
+    const admin = express.Router();
+    // POST /api/admin/notify  (JSON, form or query fields; a text/plain body is the message)
+    admin.post("/notify", async (req, res) => {
+        res.send(await sendNotification(store, send, parseNotification(fields(req), textBody(req))));
+    });
+    // Like /notify, but title/body are templates filled from the request body: "Door ${sensor.name} opened".
+    admin.post("/notify-template", async (req, res) => {
+        const f = fields(req);
+        const n = parseNotification({
+            ...f,
+            title: renderTemplate(f.titleTemplate ?? f.title ?? "Notification", f),
+            body: renderTemplate(f.bodyTemplate ?? f.body ?? "", f),
+        });
+        res.send(await sendNotification(store, send, n));
+    });
+    admin.get("/devices", (req, res) => res.send(store.listDevices()));
+    admin.get("/device/:id", (req, res) => {
+        const d = store.deviceById(Number(req.params.id));
+        if (!d) throw httpError(404, "Unknown device");
+        res.send(d);
+    });
+    admin.delete("/device/:id", (req, res) => {
+        if (!store.removeDevice(Number(req.params.id))) throw httpError(404, "Unknown device");
+        res.send({success: true});
+    });
+    admin.get("/subscriptions", (req, res) => res.send(store.allSubscriptions()));
+    admin.get("/topics", (req, res) => res.send(store.topics()));
+    admin.get("/messages", (req, res) => res.send(store.recentMessages(Math.min(Number(req.query.limit) || 20, 200))));
 
-app.use('/api/', userRouter);
-app.use('/api/admin', adminRouter);
+    app.use("/api/admin", admin);
+    app.use("/api", api);
+    app.use("/api", (req, res) => res.status(404).send({error: "Not found"}));
 
-// catch 404 and forward to error handler
-app.use(function (req, res, next) {
-    next(createError(404));
-});
+    app.use(express.static(publicDir, {
+        setHeaders(res, path) {
+            // The service worker and the app shell must never be served stale; hashed assets forever.
+            if (/(firebase-messaging-sw\.js|index\.html|manifest\.webmanifest)$/.test(path)) res.setHeader("Cache-Control", "no-cache");
+            else if (path.includes(join(publicDir, "assets"))) res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+        },
+    }));
+    app.use((req, res) => res.status(404).send("Not found"));
 
-// error handler
-app.use(function (err, req, res, next) {
-    // set locals, only providing error in development
-    res.locals.message = err.message;
-    res.locals.error = req.app.get('env') === 'development' ? err : {};
-
-    // render the error page
-    res.status(err.status || 500);
-    res.render('error');
-});
-
-export default app;
+    // eslint-disable-next-line no-unused-vars
+    app.use((err, req, res, next) => {
+        const status = err.status ?? err.statusCode ?? 500;
+        if (status >= 500) console.error(err);
+        res.status(status).send({error: status < 500 || err.expose ? err.message : "Internal error"});
+    });
+    return app;
+}

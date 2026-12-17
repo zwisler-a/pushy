@@ -1,0 +1,139 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {createApp} from "../app.js";
+import {openDb} from "../db.js";
+import {buildMessage, renderTemplate} from "../push.js";
+
+async function setup({fail = {}} = {}) {
+    const store = openDb(":memory:");
+    const sent = [];
+    const send = async messages => {
+        sent.push(...messages);
+        return {responses: messages.map(m => (fail[m.token] ? {success: false, error: {code: fail[m.token], message: "x"}} : {success: true}))};
+    };
+    const server = createApp({store, send}).listen(0);
+    await new Promise(r => server.once("listening", r));
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const call = async (method, path, body, type = "application/json") => {
+        const res = await fetch(base + path, {
+            method,
+            headers: body === undefined ? {} : {"Content-Type": type},
+            body: body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body),
+        });
+        return {status: res.status, body: await res.json()};
+    };
+    return {store, sent, call, close: () => server.close()};
+}
+
+test("register subscribes to / and renames on re-register", async () => {
+    const t = await setup();
+    const a = await t.call("POST", "/api/register", {token: "tok-a", name: "Phone"});
+    assert.equal(a.status, 200);
+    assert.deepEqual((await t.call("GET", "/api/subscriptions?token=tok-a")).body.map(s => s.topic), ["/"]);
+    const b = await t.call("POST", "/api/register", {token: "tok-a", name: "Pixel"});
+    assert.equal(b.body.id, a.body.id);
+    assert.equal(b.body.name, "Pixel");
+    t.close();
+});
+
+test("rotated token keeps the device and its topics", async () => {
+    const t = await setup();
+    const a = await t.call("POST", "/api/register", {token: "old", name: "Phone"});
+    await t.call("POST", "/api/subscribe", {token: "old", topic: "home/*"});
+    const b = await t.call("POST", "/api/register", {token: "new", replaces: "old"});
+    assert.equal(b.body.id, a.body.id);
+    assert.deepEqual((await t.call("GET", "/api/subscriptions?token=new")).body.map(s => s.topic), ["/", "home/*"]);
+    t.close();
+});
+
+test("notify reaches wildcard subscribers once and removes dead tokens", async () => {
+    const t = await setup({fail: {"tok-dead": "messaging/registration-token-not-registered"}});
+    await t.call("POST", "/api/register", {token: "tok-a", name: "A"});
+    await t.call("POST", "/api/register", {token: "tok-b", name: "B"});
+    await t.call("POST", "/api/register", {token: "tok-dead", name: "Dead"});
+    for (const topic of ["home/*", "home/door"]) await t.call("POST", "/api/subscribe", {token: "tok-a", topic});
+    await t.call("POST", "/api/subscribe", {token: "tok-dead", topic: "*"});
+
+    const r = await t.call("POST", "/api/admin/notify", {topic: "home/door", title: "Door", body: "open", url: "https://example.com"});
+    assert.deepEqual({sent: r.body.sent, failed: r.body.failed, removed: r.body.removed}, {sent: 1, failed: 1, removed: 1});
+    assert.deepEqual(t.sent.map(m => m.token).sort(), ["tok-a", "tok-dead"]);
+    const m = t.sent.find(x => x.token === "tok-a");
+    assert.equal(m.webpush.headers.Urgency, "high");
+    assert.equal(m.webpush.fcmOptions.link, "https://example.com");
+    assert.equal(m.webpush.notification.title, "Door");
+    assert.equal(m.webpush.notification.data.id, r.body.id);
+    assert.equal((await t.call("GET", "/api/admin/devices")).body.length, 2);
+    t.close();
+});
+
+test("plain text body and query params", async () => {
+    const t = await setup();
+    await t.call("POST", "/api/register", {token: "tok-a", name: "A"});
+    const r = await t.call("POST", "/api/admin/notify?title=Backup", "Backup finished", "text/plain");
+    assert.equal(r.body.sent, 1);
+    assert.equal(t.sent[0].webpush.notification.body, "Backup finished");
+    assert.equal(t.sent[0].webpush.notification.title, "Backup");
+    t.close();
+});
+
+test("notify-template substitutes values and never evaluates code", async () => {
+    const t = await setup();
+    await t.call("POST", "/api/register", {token: "tok-a", name: "A"});
+    const r = await t.call("POST", "/api/admin/notify-template", {
+        titleTemplate: "${sensor.name} ${state}",
+        bodyTemplate: "${process.exit(1)} ${missing}!",
+        sensor: {name: "Door"}, state: "open",
+    });
+    assert.equal(r.status, 200);
+    assert.equal(t.sent[0].webpush.notification.title, "Door open");
+    assert.equal(t.sent[0].webpush.notification.body, "${process.exit(1)} !");
+    t.close();
+});
+
+test("receipts record latency per message and device", async () => {
+    const t = await setup();
+    const d = await t.call("POST", "/api/register", {token: "tok-a", name: "A"});
+    const r = await t.call("POST", "/api/admin/notify", {title: "x"});
+    const rec = await t.call("POST", "/api/receipt", {id: r.body.id, deviceId: d.body.id});
+    assert.equal(typeof rec.body.latency, "number");
+    const [msg] = (await t.call("GET", "/api/admin/messages")).body;
+    assert.equal(msg.delivered, 1);
+    assert.equal(msg.recipients, 1);
+    assert.equal((await t.call("POST", "/api/receipt", {id: "nope", deviceId: d.body.id})).body.latency, undefined);
+    t.close();
+});
+
+test("validation errors are 4xx JSON", async () => {
+    const t = await setup();
+    assert.equal((await t.call("POST", "/api/subscribe", {token: "x", topic: "a"})).status, 404);
+    assert.equal((await t.call("POST", "/api/register", {})).status, 400);
+    assert.equal((await t.call("POST", "/api/admin/notify", {url: "javascript:alert(1)"})).status, 400);
+    assert.equal((await t.call("GET", "/api/nothing")).status, 404);
+    t.close();
+});
+
+test("renderTemplate and buildMessage", () => {
+    assert.equal(renderTemplate("${a.b} ${c}", {a: {b: 1}, c: {d: 2}}), '1 {"d":2}');
+    const m = buildMessage({title: "t", body: "b", topic: "/", ttl: 60, urgency: "high"}, {id: 3, token: "x"}, "id1", 5);
+    assert.equal(m.webpush.headers.TTL, "60");
+    assert.equal(m.webpush.fcmOptions, undefined);
+    assert.ok(!("image" in m.webpush.notification));
+});
+
+test("migrates a database created by pushy 1.x", async () => {
+    const {DatabaseSync} = await import("node:sqlite");
+    const {mkdtempSync} = await import("node:fs");
+    const {tmpdir} = await import("node:os");
+    const file = `${mkdtempSync(`${tmpdir()}/pushy-`)}/db.sql`;
+    const old = new DatabaseSync(file);
+    old.exec(`CREATE TABLE device (id INTEGER PRIMARY KEY AUTOINCREMENT, name varchar(255) NOT NULL, token text, UNIQUE(token));
+              CREATE TABLE subscription (device_id INTEGER, topic varchar(255), PRIMARY KEY (device_id, topic)
+                FOREIGN KEY (device_id) REFERENCES device(id));
+              INSERT INTO device (name, token) VALUES ('test', 'tok-old');
+              INSERT INTO subscription VALUES (1, '/'), (1, 'alerts');`);
+    old.close();
+    const store = openDb(file);
+    assert.deepEqual(store.devicesForTopic("alerts").map(d => d.token), ["tok-old"]);
+    assert.equal(store.listDevices()[0].last_latency_ms, null);
+    store.close();
+});
