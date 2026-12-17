@@ -1,4 +1,6 @@
-server/key.json
-db.sql
 node_modules
+dist
+key.json
+data/
+db.sql
 .idea
