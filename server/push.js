@@ -20,12 +20,20 @@ export async function createFirebaseSender(keyPath = process.env.FCM_KEY_PATH ??
 }
 
 // "${a.b}" placeholders are replaced with values from `context`; unknown paths become "".
+// "${a|b|c}" takes the first alternative that is not empty (webhook payloads differ per event type).
 // Plain substitution only: templates are never evaluated as code.
 export function renderTemplate(template, context) {
-    return String(template).replace(/\$\{\s*([\w$.-]+)\s*}/g, (_, path) => {
+    const lookup = path => {
         const value = path.split(".").reduce((v, key) => (v == null ? undefined : v[key]), context);
         if (value == null) return "";
         return typeof value === "object" ? JSON.stringify(value) : String(value);
+    };
+    return String(template).replace(/\$\{\s*([\w$.|\s-]+?)\s*}/g, (_, paths) => {
+        for (const path of paths.split("|")) {
+            const value = lookup(path.trim());
+            if (value !== "") return value;
+        }
+        return "";
     });
 }
 

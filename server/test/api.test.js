@@ -262,3 +262,41 @@ test("priority, symbol and color are validated; web urgency follows priority", a
     assert.equal(t.sent.at(-1).webpush.headers.Urgency, "high");
     t.close();
 });
+
+test("template fallback: first non-empty alternative (Forgejo comment on a PR has issue and pull_request)", async () => {
+    assert.equal(renderTemplate("${a|b}", {b: "B"}), "B");
+    assert.equal(renderTemplate("${a | b}", {a: "A", b: "B"}), "A");
+    assert.equal(renderTemplate("${a|b}", {a: "", b: 0}), "0");
+    assert.equal(renderTemplate("${x|y}!", {}), "!");
+
+    const t = await setup();
+    await t.call("POST", "/api/register", {token: "tok", name: "A"});
+    await t.call("POST", "/api/subscribe", {token: "tok", topic: "*"});
+    const q = new URLSearchParams({
+        topic: "/forgejo",
+        titleTemplate: "${repository.full_name}",
+        bodyTemplate: "${sender.login} ${action} #${number|issue.number}: ${pull_request.title|issue.title}",
+        urlTemplate: "${comment.html_url|pull_request.html_url|issue.html_url}",
+        symbol: "build",
+    });
+    const comment = {
+        action: "created", is_pull: true,
+        issue: {number: 7, title: "Android app", html_url: "https://git.example/zwisler/pushy/issues/7"},
+        pull_request: {number: 7, title: "Android app", html_url: "https://git.example/zwisler/pushy/pulls/7"},
+        comment: {body: "LGTM", html_url: "https://git.example/zwisler/pushy/pulls/7#issuecomment-1"},
+        repository: {full_name: "zwisler/pushy"}, sender: {login: "zwisler"},
+    };
+    await t.call("POST", `/api/admin/notify-template?${q}`, comment);
+    let n = t.sent.at(-1).webpush.notification;
+    assert.equal(n.title, "zwisler/pushy");
+    assert.equal(n.body, "zwisler created #7: Android app");
+    assert.equal(t.sent.at(-1).webpush.fcmOptions.link, "https://git.example/zwisler/pushy/pulls/7#issuecomment-1");
+
+    const opened = {action: "opened", number: 8, pull_request: {title: "Fix", html_url: "https://git.example/zwisler/pushy/pulls/8"},
+        repository: {full_name: "zwisler/pushy"}, sender: {login: "bot"}};
+    await t.call("POST", `/api/admin/notify-template?${q}`, opened);
+    n = t.sent.at(-1).webpush.notification;
+    assert.equal(n.body, "bot opened #8: Fix");
+    assert.equal(t.sent.at(-1).webpush.fcmOptions.link, "https://git.example/zwisler/pushy/pulls/8");
+    t.close();
+});
